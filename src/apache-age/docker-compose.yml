@@ -1,0 +1,198 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Apache AGE 1.8.0 is a graph
+    # database extension for
+    # PostgreSQL 18 in one
+    # container on your
+    # TerraMaster NAS. There is
+    # no web UI: connect with
+    # psql or any PostgreSQL
+    # client to <NAS>:19067,
+    # database postgres, user
+    # postgres. The password is
+    # generated randomly on
+    # first start and stored in
+    # data/postgres-password.txt
+    # in the app data folder
+    # (mode 600, never printed
+    # to the log); read it with
+    # the TOS file manager. The
+    # AGE extension is created
+    # automatically on first
+    # start, so graph queries
+    # work right away, e.g.
+    # LOAD 'age'; SET
+    # search_path = ag_catalog,
+    # "$user", public; SELECT
+    # create_graph('demo');
+    # SELECT * FROM
+    # cypher('demo', $$ CREATE
+    # (n:Person {name: 'Ada'})
+    # RETURN n $$) AS (n
+    # agtype);
+    # Packaged unmodified from
+    # the upstream project's
+    # official Docker Hub image
+    # apache/age:release_PG18_1.8.0,
+    # version-pinned for amd64
+    # and arm64 (verified from
+    # the Docker Hub API), not
+    # latest. Licence:
+    # Apache-2.0 (upstream
+    # LICENSE bundled verbatim
+    # as upstream-LICENSE.txt).
+    # Apache AGE is a project of
+    # the Apache Software
+    # Foundation and the name is
+    # not used to endorse this
+    # package.
+    image: apache/age:release_PG18_1.8.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # One mount: the app data
+    # folder's data/ is /data
+    # in the container. It holds
+    # pgdata/ (the PostgreSQL
+    # cluster) and
+    # postgres-password.txt (the
+    # generated superuser
+    # password, mode 600).
+    # Privacy: all of it lives
+    # only in this folder;
+    # deleting the app data
+    # folder deletes it
+    # together. Treat the
+    # folder and its backups
+    # as private. Use a local
+    # disk, not an SMB/NFS
+    # share (database locking),
+    # and run only one instance
+    # on the same data folder.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    # PostgreSQL wire protocol:
+    # psql -h <NAS> -p 19067
+    # -U postgres (5432 inside
+    # the container, the only
+    # published port). This is
+    # a database port, not a
+    # web page. WARNING: keep
+    # port 19067 on a trusted
+    # LAN only, never expose it
+    # directly to the internet
+    # or through port
+    # forwarding; reach it from
+    # outside only through a
+    # VPN. Connections are
+    # password-authenticated
+    # (scram-sha-256) with the
+    # generated password above,
+    # but the traffic itself is
+    # not encrypted.
+    ports:
+      - "19067:5432"
+    # No secret is written in
+    # this file. PGDATA is moved
+    # under /data so the cluster
+    # and the generated password
+    # file share the app data
+    # folder, and initdb is told
+    # to require scram-sha-256
+    # password authentication
+    # for host and local
+    # connections instead of the
+    # upstream loopback trust
+    # default.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - PGDATA=/data/pgdata
+      - POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=scram-sha-256
+      - HOME=/data
+    # First start only: if the
+    # cluster does not exist yet
+    # and no password file is
+    # present, generate a random
+    # 40-character password into
+    # /data/postgres-password.txt
+    # (mode 600, via a temporary
+    # file so a failed start
+    # cannot leave an empty one)
+    # and hand it to the
+    # upstream entrypoint
+    # through its documented
+    # POSTGRES_PASSWORD_FILE
+    # setting. The password is
+    # never printed to the log.
+    # The upstream entrypoint
+    # then initializes the
+    # cluster and runs the
+    # bundled init script that
+    # creates the AGE extension.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        if [ ! -f /data/pgdata/PG_VERSION ] && [ ! -s /data/postgres-password.txt ]; then
+          umask 077
+          head -c 400 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 40 > /data/.postgres-password.tmp
+          chmod 600 /data/.postgres-password.tmp
+          mv /data/.postgres-password.tmp /data/postgres-password.txt
+        fi
+        export POSTGRES_PASSWORD_FILE=/data/postgres-password.txt
+        exec docker-entrypoint.sh postgres -c shared_preload_libraries=age
+    # Runs as the unprivileged
+    # postgres user 999:999 from
+    # the first process, the
+    # same user the upstream
+    # image defines; the
+    # upstream entrypoint
+    # explicitly supports being
+    # started with --user, so
+    # there is no root phase and
+    # no capability is
+    # requested. The app only
+    # writes its cluster and
+    # password file in the app
+    # data folder; the program
+    # files are world-readable
+    # and /var/run/postgresql is
+    # group-writable for the
+    # socket. The app data
+    # folder must be writable by
+    # uid 999 and gid 999. No
+    # privileged mode, host
+    # networking or devices are
+    # used.
+    user: "999:999"
+    # Real probe: pg_isready
+    # from the image itself
+    # reports whether the
+    # server is accepting
+    # connections on the
+    # container port. It only
+    # talks to 127.0.0.1 inside
+    # the container and needs no
+    # password.
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "5432", "-U", "postgres"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    # Third-party API
+    # disclosure: this package
+    # sends no telemetry and
+    # works offline. It makes no
+    # outbound connections of
+    # its own; the only network
+    # traffic is the PostgreSQL
+    # connections you make to
+    # port 19067 yourself.
+
+x-app-meta:
+  web:
+    port: 19067
+    protocol: http
